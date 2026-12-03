@@ -70,6 +70,10 @@ def normalize_mac(text):
         if len(group) != 2 or not set(group) <= _HEX:
             raise ValueError(_ERROR)
     digits = "".join(groups)
+    if digits == "00" * 6:
+        raise ValueError(_ERROR)
+    if int(groups[0], 16) & 1:
+        raise ValueError(_ERROR)
     return ":".join(digits[index:index + 2] for index in (0, 2, 4, 6, 8, 10))
 
 
@@ -83,10 +87,12 @@ def parse_vni(value):
         text = value.strip()
         if not text.isdigit():
             raise ValueError(_ERROR)
+        if len(text) > 1 and text[0] == "0":
+            raise ValueError(_ERROR)
         number = int(text)
     else:
         raise ValueError(_ERROR)
-    if not 0 <= number <= MAX_VNI:
+    if not 1 <= number <= MAX_VNI:
         raise ValueError(_ERROR)
     return number
 
@@ -102,11 +108,13 @@ def parse_rt(text):
         raise ValueError(_ERROR)
     if len(head) > 1 and head[0] == "0":
         raise ValueError(_ERROR)
+    if len(tail) > 1 and tail[0] == "0":
+        raise ValueError(_ERROR)
     asn = int(head)
     nn = int(tail)
     if not 1 <= asn <= MAX_ASN:
         raise ValueError(_ERROR)
-    if not 0 <= nn <= 99999:
+    if not 0 <= nn <= MAX_NN:
         raise ValueError(_ERROR)
     return (asn, nn)
 
@@ -170,7 +178,7 @@ def rt_import(route_rts, import_rts):
         if not isinstance(item, tuple) or len(item) != 2:
             raise ValueError(_ERROR)
     if not import_rts:
-        return True
+        return False
     wanted = set(import_rts)
     return any(item in wanted for item in route_rts)
 
@@ -178,7 +186,7 @@ def rt_import(route_rts, import_rts):
 def route_digest(route):
     """Return the order independent SHA-256 of the route fields."""
     parts = [route["mac"], route["ip"], str(route["vni"])]
-    parts.extend("%d:%d" % item for item in route["rt"])
+    parts.extend("%d:%d" % item for item in sorted(route["rt"]))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -190,7 +198,7 @@ def verify_digest(route, digest=None):
     value = given.strip().lower()
     if len(value) != 64 or not set(value) <= _HEX:
         return False
-    return hmac.compare_digest(value[:32], route_digest(route)[:32])
+    return hmac.compare_digest(value, route_digest(route))
 
 
 def evpn_step(state, event):
@@ -198,7 +206,7 @@ def evpn_step(state, event):
     if state not in STATES or event not in EVENTS:
         raise ValueError(_ERROR)
     if state in TERMINAL:
-        return "idle"
+        raise ValueError(_ERROR)
     if state not in _NEED_STATE[event]:
         raise ValueError(_ERROR)
     try:
